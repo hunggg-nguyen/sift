@@ -15,3 +15,11 @@ clone → configure → start → check → search → connect your agent
 6. **connect** — `claude mcp add sift -- python -m sift.mcp_server`, or `from sift import search` — lets your agent search through it.
 
 Port 8000 taken? use `SIFT_PORT=8077 docker compose up -d --build`. API docs at `/docs`.
+
+## Development
+
+```bash
+pip install -e '.[dev]'
+pytest -q                                      # 660+ tests
+pytest --cov=sift --cov-report=term-missing    # 83% coverage (branch)
+```
