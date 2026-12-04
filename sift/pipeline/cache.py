@@ -13,6 +13,8 @@ from typing import Any
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from sift.pipeline.candidates import normalize_url
+
 QUERY_PREFIX = "sift:qcache:"
 PAGE_PREFIX = "sift:pcache:"
 LOCK_PREFIX = "sift:qlock:"
@@ -34,6 +36,7 @@ def query_cache_key(
     include_raw_content: bool,
     include_answer: bool,
     vertical: str = "auto",
+    index_only: bool = False,
 ) -> str:
     """A canonical key: lowercase, whitespace-collapsed, domain lists sorted,
     auth fields (there are none in the model) excluded."""
@@ -51,6 +54,37 @@ def query_cache_key(
     }
     if vertical != "auto":  # leave existing keys unchanged
         fields["v"] = vertical
+    if index_only:  # leave existing keys unchanged
+        fields["io"] = True
+    norm = json.dumps(fields, sort_keys=True, separators=(",", ":"))
+    return QUERY_PREFIX + hashlib.sha256(norm.encode()).hexdigest()
+
+
+def similar_cache_key(
+    *,
+    url: str | None,
+    text: str | None,
+    max_results: int,
+    include_domains: list[str],
+    exclude_domains: list[str],
+    exclude_source_domain: bool,
+    live: bool,
+    min_score: float,
+) -> str:
+    """Key for a /v1/find_similar response, in the same namespace (and TTL) as
+    search responses. ``kind`` keeps the two from ever colliding. The source URL
+    is normalized so utm/www variants share an entry; text is hashed, not kept."""
+    fields = {
+        "kind": "similar",
+        "u": normalize_url(url) if url else None,
+        "t": hashlib.sha256(text.encode()).hexdigest() if text else None,
+        "mr": max_results,
+        "in": sorted(d.strip().lower() for d in include_domains),
+        "ex": sorted(d.strip().lower() for d in exclude_domains),
+        "xs": exclude_source_domain,
+        "live": live,
+        "min": round(min_score, 4),
+    }
     norm = json.dumps(fields, sort_keys=True, separators=(",", ":"))
     return QUERY_PREFIX + hashlib.sha256(norm.encode()).hexdigest()
 

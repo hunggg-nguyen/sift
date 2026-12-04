@@ -72,8 +72,10 @@ class FakeEmbedder:
 
 
 class FakeIndex:
-    def __init__(self, hits=(), known=None, texts=None, extractable=None):
+    def __init__(self, hits=(), known=None, texts=None, extractable=None, similar_hits=()):
         self.hits = list(hits)
+        self.similar_hits = list(similar_hits)
+        self.similar_calls = []
         self.known = known or {}
         self.texts = texts or {}
         self.extractable_pages = extractable or {}
@@ -84,6 +86,13 @@ class FakeIndex:
 
     async def touch(self, urls):
         self.touched.extend(urls)
+
+    async def similar(self, vec, limit, exclude_urls=()):
+        from sift.pipeline.candidates import normalize_url
+
+        self.similar_calls.append((vec, limit, list(exclude_urls)))
+        excluded = {normalize_url(u) for u in exclude_urls}
+        return [h for h in self.similar_hits if normalize_url(h.passage.page.url) not in excluded]
 
     async def extractable(self, urls, max_age_days=7):
         from sift.pipeline.candidates import normalize_url

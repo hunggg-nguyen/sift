@@ -138,3 +138,12 @@ def test_include_answer_without_llm_is_null_and_noted(client):
     body = r.json()
     assert body["answer"] is None
     assert body["providers_skipped"]["answer"] == "no LLM configured"
+
+
+def test_index_only_request_skips_live_engines(client):
+    r = client.post("/v1/search", json={"query": "jsonb binary format", "index_only": True})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["providers_used"] == []  # the fixture's index is empty: nothing local either
+    assert body["providers_skipped"] == {"live": "index_only"}
+    assert body["cache_hit"] is False

@@ -68,6 +68,35 @@ class Settings(BaseSettings):
     max_pages: int = 0
     page_retention_days: int = 0
 
+    # Index-only / index-first. An `index_only` request searches this many local
+    # passages (more than the usual 30: no live candidates add to them).
+    index_only_candidates: int = 60
+    # Skip live engines when the local index already has `index_first_min_pages`
+    # distinct pages whose best passage has cosine >= `index_first_min_cosine`
+    # with the query. Off by default: calibrate the threshold with eval/run.py.
+    index_first: bool = False
+    index_first_min_pages: int = 3
+    index_first_min_cosine: float = 0.78
+
+    # Find-similar. The source vector is the centroid of its first passages. The
+    # index is scanned for max_results x overfetch passages (then one per page); a
+    # live search widens the answer when fewer than max_results index pages reach
+    # `similar_live_floor` cosine (bge-small scores unrelated English text around
+    # 0.45-0.6 and close topical matches 0.75+).
+    similar_source_passages: int = 8
+    similar_source_words: int = 128
+    similar_embed_budget: float = 4.0
+    similar_fetch_budget: float = 4.0
+    similar_overfetch: int = 6
+    similar_per_site: int = 3
+    similar_live_floor: float = 0.70
+
+    # Crawling into the index (`sift crawl`). Pages under this many words are
+    # dropped as shells (404s, link lists, login walls); one request per
+    # `crawl_delay` seconds to any one host.
+    crawl_min_words: int = 150
+    crawl_delay: float = 1.0
+
     # Reranker (advanced depth only), loaded lazily in the API process.
     reranker_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
     rerank_passages: int = 15

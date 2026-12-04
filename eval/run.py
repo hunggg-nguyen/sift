@@ -26,15 +26,20 @@ QUERIES = HERE / "queries.jsonl"
 SYSTEMS = {
     "sift_basic": {"type": "sift", "depth": "basic"},
     "sift_advanced": {"type": "sift", "depth": "advanced"},
+    # The local index alone: no live engines or page fetches (works offline).
+    "sift_index": {"type": "sift", "depth": "basic", "index_only": True},
     "tavily": {"type": "tavily"},
 }
 
 
-def load_queries() -> list[dict]:
-    return [json.loads(line) for line in QUERIES.read_text().splitlines() if line.strip()]
+def load_queries(category: str | None = None) -> list[dict]:
+    rows = [json.loads(line) for line in QUERIES.read_text().splitlines() if line.strip()]
+    return [q for q in rows if category is None or q["category"] == category]
 
 
-async def run_sift(client: httpx.AsyncClient, query: str, depth: str) -> dict:
+async def run_sift(
+    client: httpx.AsyncClient, query: str, depth: str, index_only: bool = False
+) -> dict:
     base = os.environ.get("SIFT_URL", "http://localhost:8000").rstrip("/")
     headers = (
         {"Authorization": f"Bearer {os.environ['SIFT_API_KEY']}"}
@@ -43,7 +48,7 @@ async def run_sift(client: httpx.AsyncClient, query: str, depth: str) -> dict:
     )
     resp = await client.post(
         f"{base}/v1/search",
-        json={"query": query, "max_tokens": 1500, "search_depth": depth},
+        json={"query": query, "max_tokens": 1500, "search_depth": depth, "index_only": index_only},
         headers=headers,
     )
     resp.raise_for_status()
@@ -67,7 +72,9 @@ async def run_system(
         for q in queries:
             try:
                 if cfg["type"] == "sift":
-                    resp = await run_sift(client, q["query"], cfg["depth"])
+                    resp = await run_sift(
+                        client, q["query"], cfg["depth"], cfg.get("index_only", False)
+                    )
                     tokens = resp.get("tokens_used")
                 else:
                     resp = await run_tavily(client, q["query"])
@@ -92,8 +99,8 @@ async def run_system(
     print(f"{system}: {len(results)} queries → {out}")
 
 
-async def main(systems: list[str]) -> None:
-    queries = load_queries()
+async def main(systems: list[str], category: str | None = None) -> None:
+    queries = load_queries(category)
     run_dir = HERE / "runs" / datetime.now().strftime("%Y-%m-%d")
     run_dir.mkdir(parents=True, exist_ok=True)
     async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
@@ -108,5 +115,6 @@ async def main(systems: list[str]) -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--systems", default="sift_basic,sift_advanced,tavily")
+    ap.add_argument("--category", help="only queries of this category (e.g. coding)")
     args = ap.parse_args()
-    asyncio.run(main(args.systems.split(",")))
+    asyncio.run(main(args.systems.split(","), args.category))

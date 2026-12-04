@@ -125,11 +125,13 @@ async def _embed_query(engine: Engine, query: str) -> list[float] | None:
         return None
 
 
-async def _local_search(engine: Engine, query: str, qvec) -> list[Passage]:
+async def _local_search(
+    engine: Engine, query: str, qvec, limit: int | None = None
+) -> list[Passage]:
     if engine.index is None:
         return []
     try:
-        return await engine.index.search(query, qvec, engine.settings.local_candidates)
+        return await engine.index.search(query, qvec, limit or engine.settings.local_candidates)
     except Exception as e:
         log.warning("local index search failed: %r", e)
         return []

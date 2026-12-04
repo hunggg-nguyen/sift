@@ -13,7 +13,7 @@ from sift.worker import queue
 from sift.worker.__main__ import run_once
 from sift.worker.jobs import page_payload
 
-from .conftest import FakeEmbedder
+from .conftest import FakeEmbedder, RecordingQueue
 
 DSN = os.environ.get("SIFT_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DSN, reason="SIFT_TEST_DATABASE_URL not set")
@@ -139,3 +139,124 @@ async def test_touch_and_evict_lru(pool):
         remaining = {r["url"] for r in await c.fetch("SELECT url FROM pages")}
     assert deleted == 3
     assert remaining == {"https://e0.com/", "https://e4.com/"}
+
+
+def _varied_text(n: int) -> str:
+    """n distinct three-letter words: prose-like enough to pass the quality gate."""
+    return " ".join("".join(chr(97 + (i // 26**k) % 26) for k in range(3)) for i in range(n))
+
+
+async def test_refresh_requeues_stale_pages_and_prunes_gone(pool):
+    from sift.pipeline.candidates import normalize_url
+    from sift.pipeline.models import Page
+    from sift.seeds.ingest import refresh_index
+
+    urls = {
+        "old": "https://a.dev/old",
+        "gone": "https://a.dev/gone",
+        "fresh": "https://a.dev/fresh",
+    }
+    async with pool.acquire() as c:
+        for name, url in urls.items():
+            await c.execute(
+                "INSERT INTO pages (url, url_norm, title, content, source, fetched_at) "
+                "VALUES ($1, $2, 'T', 'x', 'docs', now() - make_interval(days => $3))",
+                url,
+                normalize_url(url),
+                1 if name == "fresh" else 40,
+            )
+
+    class FakeCrawler:
+        """Re-fetches only /old; /gone comes back empty (a 404 now)."""
+
+        def __init__(self):
+            self.seeds = None
+
+        async def crawl(self, seeds, *, scope=None, follow_links=True):
+            self.seeds = seeds
+            yield Page(urls["old"], "Old", _varied_text(300), "seed")
+
+    jobs = RecordingQueue()
+    crawler = FakeCrawler()
+    report = await refresh_index(
+        pool, crawler, enqueue=jobs, older_than_days=30, limit=10, min_words=150
+    )
+    assert sorted(crawler.seeds) == sorted([urls["old"], urls["gone"]])  # fresh is left alone
+    assert [(kind, p["url"], p["source"]) for kind, p in jobs.jobs] == [
+        ("index_page", urls["old"], "docs")  # the original source label is kept
+    ]
+    assert (report.queued, report.gone) == (1, 1)
+    async with pool.acquire() as c:
+        assert await c.fetchval("SELECT count(*) FROM pages") == 3  # reported, not deleted
+
+    await refresh_index(
+        pool,
+        FakeCrawler(),
+        enqueue=RecordingQueue(),
+        older_than_days=30,
+        limit=10,
+        min_words=150,
+        prune=True,
+    )
+    async with pool.acquire() as c:
+        remaining = {r["url"] for r in await c.fetch("SELECT url FROM pages")}
+    assert remaining == {urls["old"], urls["fresh"]}
+
+
+async def test_search_returns_more_than_forty_rows_when_asked(pool):
+    """pgvector's HNSW scan stops at ef_search (default 40): a LIMIT 60 must still give 60."""
+    import random
+
+    from sift.index.vectors import to_pg
+    from sift.pipeline.embed import normalize
+
+    rng = random.Random(7)
+
+    def vec():
+        return normalize([rng.gauss(0, 1) for _ in range(DIM)])
+
+    async with pool.acquire() as c:
+        # Bulk-load first, then build the HNSW index (as `seed load` does): inserting
+        # row by row into a live HNSW index is slow.
+        await c.execute("DROP INDEX IF EXISTS passages_embedding_idx")
+        page_id = await c.fetchval(
+            "INSERT INTO pages (url, url_norm, title, content, source) "
+            "VALUES ('https://big.dev/', 'https://big.dev/', 'Big', 'x', 'web') RETURNING id"
+        )
+        await c.executemany(
+            "INSERT INTO passages (page_id, ord, content, char_start, char_end, embedding) "
+            "VALUES ($1, $2, 'filler', 0, 6, $3::text::halfvec)",
+            [(page_id, i, to_pg(vec())) for i in range(3000)],
+            timeout=60,
+        )
+        await c.execute(
+            "CREATE INDEX passages_embedding_idx ON passages USING hnsw "
+            "(embedding halfvec_cosine_ops)",
+            timeout=60,
+        )
+        await c.execute("ANALYZE passages")
+    # The query text matches nothing, so only the vector side can supply rows.
+    rows = await LocalIndex(pool).search("zzqxnomatch", vec(), limit=60)
+    assert len(rows) == 60
+
+
+async def test_similar_finds_neighbours_by_meaning_and_excludes_the_source(pool):
+    emb = FakeEmbedder()
+    docs = {
+        "https://a.dev/gin": "postgres gin jsonb index operator class containment " * 40,
+        "https://b.dev/gin2": "jsonb gin index postgres operator containment queries " * 40,
+        "https://c.dev/bread": "sourdough bread baking hydration starter oven crumb " * 40,
+    }
+    for url, text in docs.items():
+        await queue.enqueue(pool, "index_page", page_payload(page(url=url, text=text)))
+        await run_once(pool, emb)
+
+    idx = LocalIndex(pool)
+    known = await idx.known_pages(["https://a.dev/gin"])
+    vec = next(iter(known.values()))[0].embedding
+    hits = await idx.similar(vec, 20, exclude_urls=["https://a.dev/gin"])
+    ranked = [h.passage.page.url for h in hits]
+    assert ranked == ["https://b.dev/gin2", "https://c.dev/bread"]  # nearest first, source gone
+    assert hits[0].score > hits[1].score
+    assert 0.0 < hits[1].score < hits[0].score <= 1.0
+    assert len({u for u in ranked}) == len(ranked)  # one passage per page

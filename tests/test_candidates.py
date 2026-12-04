@@ -124,3 +124,20 @@ async def test_no_hedge_when_early_results_are_good(quota_for):
         "unusual query words", [fast, slow], quota, budget_s=1.0, fallbacks=[web], hedge_s=0.05
     )
     assert web.calls == 0
+
+
+@pytest.mark.parametrize(
+    ("url", "include", "exclude", "ok"),
+    [
+        ("https://docs.python.org/3/", None, None, True),
+        ("https://docs.python.org/3/", ["python.org"], None, True),
+        ("https://docs.python.org/3/", ["mdn.dev"], None, False),
+        ("https://docs.python.org/3/", None, ["python.org"], False),
+        ("https://docs.python.org/3/", ["python.org"], ["docs.python.org"], False),
+        ("https://mdn.dev/x", [], [], True),
+    ],
+)
+def test_domain_ok(url, include, exclude, ok):
+    from sift.pipeline.candidates import domain_ok
+
+    assert domain_ok(url, include, exclude) is ok

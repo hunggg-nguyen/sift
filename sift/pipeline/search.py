@@ -21,10 +21,11 @@ from typing import TYPE_CHECKING
 from sift.pipeline.candidates import (
     CandidateResult,
     MergedCandidate,
-    domain_matches,
+    domain_ok,
     gather_candidates,
     normalize_url,
 )
+from sift.pipeline.embed import cosine
 from sift.pipeline.fresh import apply_freshness
 from sift.pipeline.keywords import has_recency_words
 from sift.pipeline.listing import _vertical_candidates, run_vertical
@@ -41,7 +42,7 @@ from sift.pipeline.materialize import (
 )
 from sift.pipeline.models import Passage
 from sift.pipeline.pack import pack
-from sift.pipeline.plan import plan_queries
+from sift.pipeline.plan import plan, plan_queries
 from sift.pipeline.rank import Ranked, select
 from sift.pipeline.shared import SearchOutcome, _ms, _searxng
 from sift.pipeline.verticals import (
@@ -76,10 +77,29 @@ class _Sub:
     cres: CandidateResult
 
 
-def _domain_ok(url: str, include: list[str] | None, exclude: list[str] | None) -> bool:
-    if include and not domain_matches(url, include):
+def _index_confident(
+    engine: Engine,
+    query: str,
+    qvec: list[float] | None,
+    local: list[Passage],
+    include: list[str] | None,
+    exclude: list[str] | None,
+    time_range: str | None,
+) -> bool:
+    """True when the local index alone can answer: enough distinct pages whose
+    best passage is semantically close to the query. Never for recent or
+    time-ranged asks, since the index can be days old."""
+    cfg = engine.settings
+    if not cfg.index_first or qvec is None or time_range or has_recency_words(query):
         return False
-    return not (exclude and domain_matches(url, exclude))
+    pages = {
+        normalize_url(p.page.url)
+        for p in local
+        if p.embedding is not None
+        and domain_ok(p.page.url, include, exclude)
+        and cosine(qvec, p.embedding) >= cfg.index_first_min_cosine
+    }
+    return len(pages) >= cfg.index_first_min_pages
 
 
 async def _gather_sub(
@@ -92,13 +112,26 @@ async def _gather_sub(
     exclude_domains: list[str] | None,
     time_range: str | None,
     vertical: Vertical | None = None,
+    index_only: bool = False,
+    fresh_only: bool = False,
 ) -> _Sub:
     cfg = engine.settings
     # Exclusive only when its engines exist; without SearXNG, fall back to the
     # normal sources rather than return nothing.
     exclusive = vertical is not None and vertical.exclusive and _searxng(engine) is not None
     qvec = await _embed_query(engine, query)
+    if index_only:  # no engines, no providers: the local index is the whole answer
+        local = await _local_search(engine, query, qvec, limit=cfg.index_only_candidates)
+        return _Sub(query, qvec, local, CandidateResult([], [], {"live": "index_only"}))
     local = [] if exclusive else await _local_search(engine, query, qvec)
+    if (
+        vertical is None  # plain web only: verticals (news, code, …) need their live sources
+        and not fresh_only
+        and _index_confident(
+            engine, query, qvec, local, include_domains, exclude_domains, time_range
+        )
+    ):
+        return _Sub(query, qvec, local, CandidateResult([], [], {"live": "index_first"}))
     extra = None
     errors: dict[str, str] = {}
     src_timings: dict[str, int] = {}
@@ -160,6 +193,7 @@ async def run_search(
     time_range: str | None = None,
     include_answer: bool = False,
     vertical: str = "auto",
+    index_only: bool = False,
 ) -> SearchOutcome:
     if vertical in ("auto", None):
         name = detect_vertical(query)
@@ -170,6 +204,12 @@ async def run_search(
         name = vertical
         auto = False
     v = VERTICALS.get(name, VERTICALS["web"])
+    skipped_vertical = None
+    if index_only and v.shape == "list":
+        # List results (jobs, products, people, …) are built from live engine
+        # snippets, which an index-only search never calls: answer from the index.
+        skipped_vertical = v.name
+        v = VERTICALS["web"]
     if v.shape == "list":
         outcome = await run_vertical(
             engine,
@@ -209,7 +249,12 @@ async def run_search(
     max_results = min(max_results, engine.settings.answer_max_results)
     if v.name == "news" and time_range is None and has_recency_words(query):
         time_range = "month"  # "latest X news": last year's story isn't the latest
-    sub_queries = await plan_queries(engine, query) if v.name == "web" else [query]
+    if v.name != "web":
+        sub_queries = [query]
+    elif index_only:
+        sub_queries = plan(query)  # rules only: never a remote LLM call
+    else:
+        sub_queries = await plan_queries(engine, query)
     if len(sub_queries) > 1:
         outcome = await _run_multi(
             engine,
@@ -222,6 +267,7 @@ async def run_search(
             include_raw_content=include_raw_content,
             fresh_only=fresh_only,
             time_range=time_range,
+            index_only=index_only,
         )
         outcome.sub_queries = sub_queries
     else:
@@ -237,8 +283,14 @@ async def run_search(
             fresh_only=fresh_only,
             time_range=time_range,
             vertical=None if v.name == "web" else v,
+            index_only=index_only,
         )
     outcome.vertical = v.name
+    if skipped_vertical:
+        outcome.detected_vertical = skipped_vertical
+        outcome.providers_skipped[f"vertical:{skipped_vertical}"] = (
+            "index_only: list results need live sources"
+        )
     if include_answer:
         outcome.answer = await _answer(engine, query, outcome.results)
     return outcome
@@ -257,6 +309,7 @@ async def _run_single(
     fresh_only: bool,
     time_range: str | None,
     vertical: Vertical | None = None,
+    index_only: bool = False,
 ) -> SearchOutcome:
     cfg = engine.settings
     timings: dict[str, int] = {}
@@ -271,11 +324,13 @@ async def _run_single(
         exclude_domains=exclude_domains,
         time_range=time_range,
         vertical=vertical,
+        index_only=index_only,
+        fresh_only=fresh_only,
     )
     cres, qvec = sub.cres, sub.qvec
     timings["candidates"] = _ms(t0)
 
-    local_hits = [p for p in sub.local if _domain_ok(p.page.url, include_domains, exclude_domains)]
+    local_hits = [p for p in sub.local if domain_ok(p.page.url, include_domains, exclude_domains)]
 
     n_fetch = cfg.fetch_pages_advanced if depth == "advanced" else cfg.fetch_pages_basic
     top = cres.candidates[: n_fetch * _OVERFETCH]
@@ -345,7 +400,7 @@ async def _run_single(
         results=chosen,
         providers_used=used,
         providers_skipped=cres.providers_skipped,
-        cache_hit=bool(chosen) and not to_get,
+        cache_hit=bool(chosen) and not to_get and not index_only,
         timings_ms=timings,
         page_texts=texts,
         tokens_used=tokens_used,
@@ -364,6 +419,7 @@ async def _run_multi(
     include_raw_content: bool,
     fresh_only: bool,
     time_range: str | None,
+    index_only: bool = False,
 ) -> SearchOutcome:
     cfg = engine.settings
     timings: dict[str, int] = {}
@@ -379,6 +435,8 @@ async def _run_multi(
                 include_domains=include_domains,
                 exclude_domains=exclude_domains,
                 time_range=time_range,
+                index_only=index_only,
+                fresh_only=fresh_only,
             )
             for i, q in enumerate(sub_queries)
         )
@@ -386,7 +444,7 @@ async def _run_multi(
     timings["candidates"] = _ms(t0)
 
     for s in subs:
-        s.local = [p for p in s.local if _domain_ok(p.page.url, include_domains, exclude_domains)]
+        s.local = [p for p in s.local if domain_ok(p.page.url, include_domains, exclude_domains)]
 
     n_fetch = cfg.fetch_pages_advanced if depth == "advanced" else cfg.fetch_pages_basic
 
@@ -463,7 +521,7 @@ async def _run_multi(
         results=chosen,
         providers_used=used,
         providers_skipped=skipped,
-        cache_hit=bool(chosen) and not to_get,
+        cache_hit=bool(chosen) and not to_get and not index_only,
         timings_ms=timings,
         page_texts=texts,
         tokens_used=tokens_used,

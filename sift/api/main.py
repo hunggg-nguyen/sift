@@ -12,7 +12,7 @@ from redis.asyncio import Redis
 from sift.api.auth import KeyStore
 from sift.api.deps import Engine
 from sift.api.ratelimit import RateLimiter
-from sift.api.routes import extract, search, usage, verify
+from sift.api.routes import extract, search, similar, usage, verify
 from sift.config import Settings, get_settings
 from sift.index.db import create_pool, migrate
 from sift.index.search import LocalIndex
@@ -192,6 +192,7 @@ def create_app(lifespan: Callable = default_lifespan) -> FastAPI:
     )
     app.include_router(search.router)
     app.include_router(extract.router)
+    app.include_router(similar.router)
     app.include_router(usage.router)
     app.include_router(verify.router)
 

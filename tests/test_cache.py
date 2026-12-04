@@ -84,3 +84,42 @@ async def test_page_cache_roundtrip(redis):
     assert await cache.get("https://a.dev/x") is None
     await cache.set("https://a.dev/x", {"url": "https://a.dev/x", "title": "T", "raw_content": "c"})
     assert (await cache.get("https://a.dev/x"))["raw_content"] == "c"
+
+
+_BASE_KEY_ARGS = dict(
+    max_results=5,
+    max_tokens=None,
+    depth="basic",
+    include_domains=[],
+    exclude_domains=[],
+    fresh_only=False,
+    time_range=None,
+    include_raw_content=False,
+    include_answer=False,
+)
+
+
+def _digest(canonical_json: str) -> str:
+    import hashlib
+
+    return "sift:qcache:" + hashlib.sha256(canonical_json.encode()).hexdigest()
+
+
+def test_query_cache_key_format_is_pinned():
+    # Written out by hand: if this changes, every cached response is orphaned on deploy.
+    pinned = (
+        '{"ans":false,"d":"basic","ex":[],"fo":false,"in":[],'
+        '"mr":5,"mt":null,"q":"hello world","rc":false,"tr":null}'
+    )
+    assert query_cache_key("Hello  World", **_BASE_KEY_ARGS) == _digest(pinned)
+
+
+def test_index_only_changes_the_key_and_false_leaves_it_alone():
+    plain = query_cache_key("q", **_BASE_KEY_ARGS)
+    assert query_cache_key("q", **_BASE_KEY_ARGS, index_only=False) == plain
+    only = query_cache_key("q", **_BASE_KEY_ARGS, index_only=True)
+    assert only != plain
+    assert only == _digest(
+        '{"ans":false,"d":"basic","ex":[],"fo":false,"in":[],"io":true,'
+        '"mr":5,"mt":null,"q":"q","rc":false,"tr":null}'
+    )

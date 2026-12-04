@@ -38,6 +38,14 @@ def cosine(a: list[float], b: list[float]) -> float:
     return sum(x * y for x, y in zip(a, b, strict=True))  # both are unit vectors
 
 
+def centroid(vecs: list[list[float]]) -> list[float]:
+    """The normalized mean of unit vectors: one vector for "what this is about"."""
+    if not vecs:
+        raise ValueError("centroid of no vectors")
+    n = len(vecs)
+    return normalize([sum(col) / n for col in zip(*vecs, strict=True)])
+
+
 class FastEmbedder:
     """Loads the model lazily. ONNX sessions are thread-safe, so a short query
     never waits behind a big passage batch: there are two threads, and passage

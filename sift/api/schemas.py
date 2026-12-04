@@ -4,7 +4,7 @@ clients (LangChain, CrewAI) work by changing the base URL."""
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class SearchRequest(BaseModel):
@@ -22,6 +22,9 @@ class SearchRequest(BaseModel):
     time_range: Literal["day", "week", "month", "year", "d", "w", "m", "y"] | None = None
     include_raw_content: bool = False
     include_answer: bool = False
+    # Answer only from the local index: no live engines, no page fetches, no
+    # query planner. Works offline; quality depends on what has been indexed.
+    index_only: bool = False
     # Which kind of result: "auto" detects it from the query. Answer verticals
     # (web, news, travel, academic, code) quote fetched pages; list verticals
     # (people, videos, social, jobs, shopping, places, site) return many entries
@@ -86,6 +89,61 @@ class SearchResponse(BaseModel):
     cost_usd: float = 0.0
     timings_ms: dict[str, int] = Field(default_factory=dict)
     tokens_used: int | None = None
+
+
+class FindSimilarRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    # Exactly one of these: a page to find neighbours of, or a passage of text.
+    url: str | None = Field(None, max_length=2000)
+    text: str | None = Field(None, min_length=50, max_length=50_000)
+    max_results: int = Field(10, ge=1, le=50)
+    include_domains: list[str] = Field(default_factory=list)
+    exclude_domains: list[str] = Field(default_factory=list)
+    exclude_source_domain: bool = False
+    # Widen with a live web search when the index doesn't hold enough close pages.
+    live: bool = True
+    min_score: float = Field(0.0, ge=0.0, le=1.0)  # drop results below this cosine
+
+    @model_validator(mode="after")
+    def _exactly_one_source(self):
+        if (self.url is None) == (self.text is None):
+            raise ValueError("give exactly one of url or text")
+        if self.url is not None and not self.url.startswith(("http://", "https://")):
+            raise ValueError("url must start with http:// or https://")
+        return self
+
+
+class SimilarSource(BaseModel):
+    url: str | None
+    title: str
+    passages_used: int  # passages averaged into the source vector
+    from_index: bool  # True: the page was already indexed (no fetching or embedding)
+
+
+class SimilarResult(BaseModel):
+    title: str
+    url: str
+    content: str  # the passage closest to the source
+    score: float  # cosine similarity to the source, 0..1
+    origin: Literal["index", "live"]
+    published: datetime | None = None
+    updated: datetime | None = None
+    quote_start: int | None = None
+    quote_end: int | None = None
+    section: str | None = None
+
+
+class FindSimilarResponse(BaseModel):
+    source: SimilarSource
+    results: list[SimilarResult]
+    index_hits: int
+    live_hits: int
+    response_time: float
+    cache_hit: bool = False
+    providers_used: list[str]
+    providers_skipped: dict[str, str]
+    timings_ms: dict[str, int] = Field(default_factory=dict)
 
 
 class ExtractRequest(BaseModel):

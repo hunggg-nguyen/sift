@@ -2,7 +2,7 @@ import httpx
 import pytest
 import respx
 
-from sift.mcp_server.server import extract_impl, search_impl, verify_impl
+from sift.mcp_server.server import extract_impl, find_similar_impl, search_impl, verify_impl
 
 BASE = "https://sift.test"
 
@@ -73,3 +73,57 @@ async def test_verify_impl_reports_verdict(client):
     out = await verify_impl(client, "x is y")
     assert out.startswith("Verdict: supported (confidence 0.85)")
     assert "'x is y' — https://a.dev/" in out
+
+
+@respx.mock
+async def test_search_impl_sends_index_only_only_when_set(client):
+    route = respx.post(f"{BASE}/v1/search").respond(json={"results": [], "providers_used": []})
+    await search_impl(client, "q")
+    assert "index_only" not in route.calls.last.request.content.decode()
+    await search_impl(client, "q", index_only=True)
+    assert '"index_only":true' in route.calls.last.request.content.decode()
+
+
+SIMILAR_RESPONSE = {
+    "source": {
+        "url": "https://a.dev/src",
+        "title": "Src page",
+        "passages_used": 3,
+        "from_index": True,
+    },
+    "results": [
+        {
+            "title": "Neighbour",
+            "url": "https://b.dev/n",
+            "content": "closely related text",
+            "score": 0.8312,
+            "origin": "index",
+        }
+    ],
+}
+
+
+@respx.mock
+async def test_find_similar_impl_formats_neighbours(client):
+    route = respx.post(f"{BASE}/v1/find_similar").respond(json=SIMILAR_RESPONSE)
+    out = await find_similar_impl(client, url="https://a.dev/src")
+    assert "Similar to: Src page" in out
+    assert "[1] Neighbour — https://b.dev/n (similarity 0.83, index)" in out
+    assert "> closely related text" in out
+    body = route.calls.last.request.content.decode()
+    assert '"url":"https://a.dev/src"' in body and '"text"' not in body
+
+
+@respx.mock
+async def test_find_similar_impl_reports_an_unreadable_source(client):
+    respx.post(f"{BASE}/v1/find_similar").respond(
+        422, json={"detail": "could not read source: timeout"}
+    )
+    out = await find_similar_impl(client, url="https://a.dev/src")
+    assert out == "Could not use that source: could not read source: timeout"
+
+
+@respx.mock
+async def test_find_similar_impl_handles_no_results(client):
+    respx.post(f"{BASE}/v1/find_similar").respond(json={**SIMILAR_RESPONSE, "results": []})
+    assert await find_similar_impl(client, text="x" * 80) == "No similar pages found."

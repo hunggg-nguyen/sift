@@ -5,3 +5,5 @@ __pycache__/
 .ruff_cache/
 .env
 .README.previous.md
+.coverage
+htmlcov/

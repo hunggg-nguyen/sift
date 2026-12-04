@@ -34,3 +34,11 @@ class Passage:
     end: int
     heading: str | None = None
     embedding: list[float] | None = None
+
+
+@dataclass(slots=True)
+class SimilarHit:
+    """A passage found by vector similarity to a source document."""
+
+    passage: Passage
+    score: float  # cosine similarity to the source, 0..1

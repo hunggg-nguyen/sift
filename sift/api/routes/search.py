@@ -105,6 +105,7 @@ async def search(req: SearchRequest, request: Request, engine: EngineDep) -> Sea
         include_raw_content=req.include_raw_content,
         include_answer=req.include_answer,
         vertical=req.vertical,
+        index_only=req.index_only,
     )
     cache_key = query_cache_key(req.query, **params)
     ttl = (

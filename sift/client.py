@@ -40,20 +40,21 @@ def search(
     fresh_only: bool = False,
     base_url: str | None = None,
     vertical: str = "auto",
+    index_only: bool = False,
 ) -> dict:
-    """Full Sift response: results (with quote offsets), providers, timings."""
-    return _post(
-        "/v1/search",
-        {
-            "query": query,
-            "max_tokens": max_tokens,
-            "search_depth": depth,
-            "max_results": max_results,
-            "fresh_only": fresh_only,
-            "vertical": vertical,
-        },
-        base_url,
-    )
+    """Full Sift response: results (with quote offsets), providers, timings.
+    ``index_only`` answers from the local index alone (no live web; works offline)."""
+    body = {
+        "query": query,
+        "max_tokens": max_tokens,
+        "search_depth": depth,
+        "max_results": max_results,
+        "fresh_only": fresh_only,
+        "vertical": vertical,
+    }
+    if index_only:
+        body["index_only"] = True
+    return _post("/v1/search", body, base_url)
 
 
 def passages(query: str, max_tokens: int = 1500, base_url: str | None = None) -> list[str]:
@@ -66,6 +67,23 @@ def passages(query: str, max_tokens: int = 1500, base_url: str | None = None) ->
 def extract(urls: list[str], base_url: str | None = None) -> dict:
     """Clean text of the given URLs."""
     return _post("/v1/extract", {"urls": urls}, base_url)
+
+
+def find_similar(
+    url: str | None = None,
+    text: str | None = None,
+    max_results: int = 10,
+    live: bool = True,
+    base_url: str | None = None,
+) -> dict:
+    """Pages similar in meaning to ``url`` (or to a passage of ``text``): neural
+    "more like this" over the index, widened by a live search when it's thin."""
+    body: dict = {"max_results": max_results, "live": live}
+    if url:
+        body["url"] = url
+    if text:
+        body["text"] = text
+    return _post("/v1/find_similar", body, base_url)
 
 
 def verify(claim: str, max_sources: int = 5, base_url: str | None = None) -> dict:

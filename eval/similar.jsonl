@@ -1,0 +1,18 @@
+{"id": "py-asyncio-task", "url": "https://docs.python.org/3/library/asyncio-task.html", "site": "docs.python.org", "topic": ["asyncio", "task", "coroutine", "await"]}
+{"id": "py-asyncio-dev", "url": "https://docs.python.org/3/library/asyncio-dev.html", "site": "docs.python.org", "topic": ["asyncio", "event loop", "debug", "coroutine"]}
+{"id": "py-asyncio-stream", "url": "https://docs.python.org/3/library/asyncio-stream.html", "site": "docs.python.org", "topic": ["asyncio", "stream", "reader", "writer"]}
+{"id": "wiki-coroutine", "url": "https://en.wikipedia.org/wiki/Coroutine", "site": "en.wikipedia.org", "topic": ["coroutine", "generator", "async", "concurren"]}
+{"id": "wiki-postgresql", "url": "https://en.wikipedia.org/wiki/PostgreSQL", "site": "en.wikipedia.org", "topic": ["postgres", "database", "sql", "relational"]}
+{"id": "wiki-redis", "url": "https://en.wikipedia.org/wiki/Redis", "site": "en.wikipedia.org", "topic": ["redis", "cache", "key-value", "database"]}
+{"id": "wiki-docker", "url": "https://en.wikipedia.org/wiki/Docker_(software)", "site": "en.wikipedia.org", "topic": ["docker", "container", "virtualiz", "kubernetes"]}
+{"id": "wiki-python", "url": "https://en.wikipedia.org/wiki/Python_(programming_language)", "site": "en.wikipedia.org", "topic": ["python", "programming", "language", "interpreter"]}
+{"id": "wiki-javascript", "url": "https://en.wikipedia.org/wiki/JavaScript", "site": "en.wikipedia.org", "topic": ["javascript", "browser", "web", "script"]}
+{"id": "wiki-bm25", "url": "https://en.wikipedia.org/wiki/Okapi_BM25", "site": "en.wikipedia.org", "topic": ["bm25", "ranking", "retrieval", "relevance"]}
+{"id": "wiki-nn-search", "url": "https://en.wikipedia.org/wiki/Nearest_neighbor_search", "site": "en.wikipedia.org", "topic": ["nearest", "neighbor", "search", "vector"]}
+{"id": "fastapi-async", "url": "https://fastapi.tiangolo.com/async/", "site": "fastapi.tiangolo.com", "topic": ["async", "await", "concurren", "fastapi"]}
+{"id": "pg-gin", "url": "https://www.postgresql.org/docs/current/gin.html", "site": "postgresql.org", "topic": ["index", "gin", "postgres", "jsonb"]}
+{"id": "mdn-promise", "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise", "site": "developer.mozilla.org", "topic": ["promise", "async", "then", "javascript"]}
+{"id": "react-hooks", "url": "https://react.dev/reference/react/hooks", "site": "react.dev", "topic": ["hook", "react", "state", "effect"]}
+{"id": "pg-index-types", "url": "https://www.postgresql.org/docs/current/indexes-types.html", "site": "postgresql.org", "topic": ["index", "btree", "gin", "gist"]}
+{"id": "redis-streams", "url": "https://redis.io/docs/latest/develop/data-types/streams/", "site": "redis.io", "topic": ["stream", "redis", "consumer", "entry"]}
+{"id": "rails-activerecord", "url": "https://guides.rubyonrails.org/active_record_basics.html", "site": "guides.rubyonrails.org", "topic": ["active record", "model", "database", "orm"]}

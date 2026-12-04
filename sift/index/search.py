@@ -3,11 +3,13 @@ that are already indexed so they don't need fetching again."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import asyncpg
 
 from sift.index.vectors import from_pg, to_pg
 from sift.pipeline.candidates import normalize_url
-from sift.pipeline.models import Page, Passage
+from sift.pipeline.models import Page, Passage, SimilarHit
 
 # Full-text and HNSW vector search fused with RRF inside Postgres.
 _HYBRID_SQL = """
@@ -49,6 +51,22 @@ WHERE ps.tsv @@ q
 ORDER BY ts_rank_cd(ps.tsv, q) DESC
 LIMIT $2
 """
+# Pure vector nearest neighbours for "find similar": HNSW over passages, then
+# the page row. No full-text side: similarity is by meaning only.
+_SIMILAR_SQL = """
+SELECT ps.content, ps.char_start, ps.char_end, ps.heading, ps.embedding::text AS emb,
+       pg.url, pg.url_norm, pg.title, pg.source, pg.published, pg.updated,
+       1 - n.dist AS sim
+FROM (
+    SELECT id, page_id, embedding <=> $1::text::halfvec AS dist
+    FROM passages
+    ORDER BY embedding <=> $1::text::halfvec
+    LIMIT $2
+) n
+JOIN passages ps ON ps.id = n.id
+JOIN pages pg ON pg.id = n.page_id
+ORDER BY n.dist
+"""
 _KNOWN_SQL = """
 SELECT pg.url_norm, pg.url, pg.title, pg.source, pg.published, pg.updated,
        ps.content, ps.char_start, ps.char_end, ps.heading, ps.embedding::text AS emb
@@ -58,6 +76,19 @@ ORDER BY pg.id, ps.ord
 """
 
 
+# pgvector's HNSW scan returns at most `hnsw.ef_search` rows (default 40), so a
+# bigger LIMIT would silently come back short unless the scan is widened first.
+_HNSW_DEFAULT_EF = 40
+_HNSW_MAX_EF = 1000
+
+
+async def _widen_hnsw_scan(conn: asyncpg.Connection, limit: int) -> None:
+    """Raise ``hnsw.ef_search`` for this transaction when ``limit`` exceeds the
+    default. ``SET`` takes no bind parameters; the value is a clamped int."""
+    if limit > _HNSW_DEFAULT_EF:
+        await conn.execute(f"SET LOCAL hnsw.ef_search = {int(min(limit, _HNSW_MAX_EF))}")
+
+
 class LocalIndex:
     def __init__(self, pool: asyncpg.Pool):
         self.pool = pool
@@ -65,10 +96,11 @@ class LocalIndex:
     async def search(
         self, query: str, query_vec: list[float] | None, limit: int = 30
     ) -> list[Passage]:
-        async with self.pool.acquire() as conn:
+        async with self.pool.acquire() as conn, conn.transaction():
             if query_vec is None:
                 rows = await conn.fetch(_FTS_ONLY_SQL, query, limit)
             else:
+                await _widen_hnsw_scan(conn, limit)
                 rows = await conn.fetch(_HYBRID_SQL, query, to_pg(query_vec), limit)
         pages: dict[str, Page] = {}
         out = []
@@ -77,6 +109,27 @@ class LocalIndex:
             if page is None:
                 page = pages[r["url"]] = _page(r)
             out.append(_passage(page, r))
+        return out
+
+    async def similar(
+        self, vec: list[float], limit: int, exclude_urls: Iterable[str] = ()
+    ) -> list[SimilarHit]:
+        """Pages nearest to ``vec``, best passage per page, nearest first.
+        ``limit`` bounds the passages scanned, so ask for a few times the pages
+        you want. Excluded URLs are dropped after the scan (filtering inside it
+        would keep the planner from using the HNSW index)."""
+        excluded = {normalize_url(u) for u in exclude_urls}
+        async with self.pool.acquire() as conn, conn.transaction():
+            await _widen_hnsw_scan(conn, limit)
+            rows = await conn.fetch(_SIMILAR_SQL, to_pg(vec), limit)
+        out: list[SimilarHit] = []
+        seen: set[str] = set()
+        for r in rows:  # nearest first, so the first row seen per page is its best
+            key = r["url_norm"]
+            if key in excluded or key in seen:
+                continue
+            seen.add(key)
+            out.append(SimilarHit(_passage(_page(r), r), float(r["sim"])))
         return out
 
     async def touch(self, urls: list[str]) -> None:

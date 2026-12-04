@@ -11,12 +11,9 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import httpx
-
 from sift.config import get_settings
-from sift.pipeline.fetch import Fetcher
 from sift.pipeline.models import Page
-from sift.seeds.crawler import Crawler
+from sift.seeds.crawler import Crawler, crawl_client
 from sift.seeds.packs import build_pack
 
 log = logging.getLogger(__name__)
@@ -54,13 +51,7 @@ async def collect_pages(
     settings = get_settings()
     sources = sources or SOURCES
     pages: list[Page] = []
-    async with httpx.AsyncClient(
-        headers={"User-Agent": settings.user_agent},
-        timeout=httpx.Timeout(10.0, connect=3.0),
-        follow_redirects=True,
-        limits=httpx.Limits(max_connections=8),
-    ) as client:
-        fetcher = Fetcher(client, None, timeout=10.0, max_bytes=settings.fetch_max_bytes)
+    async with crawl_client(settings) as fetcher:
         crawler = Crawler(fetcher, delay=delay, max_pages=limit_per_source)
         for source in sources:
             log.info("crawling %s from %s", source["name"], source["seed"])

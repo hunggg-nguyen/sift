@@ -49,6 +49,13 @@ def domain_matches(url: str, domains: list[str]) -> bool:
     return any(host == d or host.endswith("." + d) for d in wanted)
 
 
+def domain_ok(url: str, include: list[str] | None, exclude: list[str] | None) -> bool:
+    """False when ``url`` is outside ``include`` or inside ``exclude`` (each optional)."""
+    if include and not domain_matches(url, include):
+        return False
+    return not (exclude and domain_matches(url, exclude))
+
+
 async def try_provider(quota: QuotaManager, p: Provider) -> str | None:
     """Claim a provider's per-minute rate and a quota slot before calling it.
     Returns None when both are free (go ahead), else why it must be skipped."""

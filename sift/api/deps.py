@@ -11,7 +11,7 @@ from fastapi import Depends, Request
 from sift.config import Settings
 from sift.pipeline.embed import Embedder
 from sift.pipeline.fetch import Fetcher
-from sift.pipeline.models import Page, Passage
+from sift.pipeline.models import Page, Passage, SimilarHit
 from sift.providers import Provider, QuotaManager
 
 log = logging.getLogger(__name__)
@@ -22,6 +22,9 @@ class Index(Protocol):
     async def known_pages(self, urls: list[str]) -> dict[str, list[Passage]]: ...
     async def page_texts(self, urls: list[str]) -> dict[str, str]: ...
     async def touch(self, urls: list[str]) -> None: ...
+    async def similar(
+        self, vec: list[float], limit: int, exclude_urls: list[str]
+    ) -> list[SimilarHit]: ...
 
 
 class Enqueuer(Protocol):
